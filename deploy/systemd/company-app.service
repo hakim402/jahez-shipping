@@ -1,0 +1,19 @@
+[Unit]
+Description=jahez private application containers
+Requires=docker.service
+After=docker.service
+StartLimitIntervalSec=0
+[Service]
+Type=oneshot
+Restart=on-failure
+RestartSec=10
+RemainAfterExit=yes
+WorkingDirectory=%h/apps/jahez-shipping
+Environment=DOCKER_HOST=unix:///run/user/%U/docker.sock
+ExecStart=/usr/bin/docker compose --env-file %h/apps/jahez-shipping/.env.prod --project-directory %h/apps/jahez-shipping -f %h/apps/jahez-shipping/compose.prod.yml -p jahez-shipping-prod up -d --no-build --wait --wait-timeout 180
+ExecStop=/usr/bin/docker compose --env-file %h/apps/jahez-shipping/.env.prod --project-directory %h/apps/jahez-shipping -f %h/apps/jahez-shipping/compose.prod.yml -p jahez-shipping-prod stop --timeout 100
+TimeoutStartSec=240
+TimeoutStopSec=180
+UMask=0077
+[Install]
+WantedBy=default.target

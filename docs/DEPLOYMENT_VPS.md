@@ -1,6 +1,27 @@
 # Production: update and operate the VPS
 
-Production is `jahez-shipping-prod`: web and Redis, with web bound only to `127.0.0.1:18743`. Existing Nginx serves https://shipping.jahez.online. Run commands in your normal VPS terminal from the Shipping checkout; use sudo there when Docker requires it. Credentials stay in `.env.prod` and at interactive terminal prompts.
+Production is `jahez-shipping-prod`: web and Redis, with web bound only to `127.0.0.1:18743`. Existing Nginx serves https://shipping.jahez.online. Run application commands as the Jahez company user from the Shipping checkout, using its private rootless Docker daemon. Do not use sudo Docker for company applications. Credentials stay in `.env.prod` and at interactive terminal prompts.
+
+## Start automatically after reboot
+
+The current company installation uses `company-app.service` under `~/.config/systemd/user/`. It starts the canonical production Compose file and private environment with the existing project/volume names, waits for container health, and retries transient startup failures. Docker restart policies recover individual containers; the enabled user service recreates the intended stack at user-manager startup. It does not build images or run migrations at boot.
+
+After reviewing the unit, install it as the company user on the existing VPS:
+
+```bash
+mkdir -p ~/.config/systemd/user
+install -m 600 deploy/systemd/company-app.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now docker company-app company-nginx
+systemctl --user status company-app docker company-nginx --no-pager
+docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml ps
+```
+
+The unit expects the existing checkout at `~/apps/jahez-shipping` and a prebuilt production image. Preserve `.env.prod` and private persistent volumes. The administrator must enable linger for Jahez and keep isolation policy services ordered before the company user manager. Configure an effective `TimeoutStopSec=180` for that user manager so the web's 95-second graceful stop can complete; the host's existing five-second override is too short. The administrator should also set `Restart=on-failure` and `RestartSec=5` on the Jahez user-manager unit to recover a transient cgroup startup failure. Keep the private log-redaction service enabled with Nginx.
+
+An administrator can test a full Jahez user-manager restart in a maintenance window. It interrupts the website, Shipping, database, private proxy and Docker while leaving other company users alone. Check container health, website response and internal Shipping readiness after recovery. A public health-path 404 is expected by proxy policy. A full host reboot is a separate test.
+
+For routine source deployments, use the maintenance sequence below. Do not restart company-app while a deliberate migration/backup maintenance marker is active. The optional provider-refresh timer is separate from boot startup and remains separately authorized.
 
 ## Routine update after pushing local code
 
@@ -19,14 +40,14 @@ Use `git add path/to/new-file` for any reviewed untracked files. On the VPS, kee
 
 ```bash
 cd ~/apps/jahez-shipping
-sudo python3 scripts/manage_backup.py --confirm-production
-sudo docker image tag "$(sudo docker inspect --format '{{.Image}}' jahez-shipping-prod-web-1)" "jahez-shipping:rollback-$(date -u +%Y%m%dT%H%M%SZ)"
+python3 scripts/manage_backup.py --confirm-production
+docker image tag "$(docker inspect --format '{{.Image}}' jahez-shipping-prod-web-1)" "jahez-shipping:rollback-$(date -u +%Y%m%dT%H%M%SZ)"
 git pull --ff-only origin main
-sudo docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml build web
-sudo python3 scripts/release.py pause --confirm-production
-sudo python3 scripts/release.py migrate --confirm-production
-sudo python3 scripts/release.py resume --confirm-production
-sudo docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml ps
+docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml build web
+python3 scripts/release.py pause --confirm-production
+python3 scripts/release.py migrate --confirm-production
+python3 scripts/release.py resume --confirm-production
+docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml ps
 ```
 
 The sequence backs up the current version, pulls source, builds compiled assets, stops web for migrations and starts the updated web after its health check. Redis remains available. Continue each step only when the previous one succeeds. If migration/resume fails, web remains paused: use [recovery](BACKUP_RESTORE.md) rather than clearing the marker or starting an older image against the changed schema.
@@ -41,7 +62,7 @@ Open the English/Arabic home, company, admin and tracking pages. Public health p
 
 ```bash
 curl --fail --silent --show-error -H 'Host: shipping.jahez.online' http://127.0.0.1:18743/health/ready/
-sudo docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml logs --tail 50 web redis
+docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml logs --tail 50 web redis
 ```
 
 Readiness checks migrations, database/session access, Redis and maintenance state. It does not contact the carrier or Groq. Confirm administrator login and a reviewed tracking result separately. Normal code updates do not require replacing Nginx, certificates, DNS or other applications.
@@ -54,28 +75,28 @@ After changing environment settings, recreate web so it receives the new values:
 
 ```bash
 chmod 600 .env.prod
-sudo python3 scripts/preflight.py --running
-sudo docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml up -d --wait --force-recreate web
+python3 scripts/preflight.py --running
+docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml up -d --wait --force-recreate web
 ```
 
 Create an administrator only when needed, with your chosen credentials:
 
 ```bash
-sudo docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml exec web python manage.py createsuperuser
+docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml exec web python manage.py createsuperuser
 ```
 
 ## First installation on an empty VPS
 
 Use this only for a new installation with empty Shipping storage. An existing installation follows the routine update above; historical 0.8.1 storage needs its separate matching recovery material before any destructive change.
 
-Clone the repository into the intended Shipping checkout. Generate `.env.prod` once with `python3 scripts/init_prod_env.py`, then configure the private contact, proxy and optional Groq values. Existing environment files must be kept, not regenerated. Run `sudo python3 scripts/preflight.py` before first startup; it checks the free loopback port and service/storage contract without displaying secrets.
+Clone the repository into the intended Shipping checkout. Generate `.env.prod` once with `python3 scripts/init_prod_env.py`, then configure the private contact, proxy and optional Groq values. Existing environment files must be kept, not regenerated. Run `python3 scripts/preflight.py` before first startup; it checks the free loopback port and service/storage contract without displaying secrets.
 
 ```bash
-sudo docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml build web
-sudo docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml up -d --wait redis
-sudo docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml run --rm --no-deps web python manage.py migrate --noinput
-sudo docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml run --rm --no-deps web python manage.py createsuperuser
-sudo docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml up -d --wait web
+docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml build web
+docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml up -d --wait redis
+docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml run --rm --no-deps web python manage.py migrate --noinput
+docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml run --rm --no-deps web python manage.py createsuperuser
+docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml up -d --wait web
 ```
 
 The production image compiles CSS/JavaScript/translations and runs collectstatic during its build. Gunicorn serves the app; WhiteNoise serves collected static assets. No production frontend watcher, worker or Beat is required. Web is nonroot with a read-only root filesystem, one CPU, 128 processes and a default 768 MiB memory limit. Redis is private to the Compose network.
@@ -110,7 +131,7 @@ The local `scripts/verify_nginx.py` checks template syntax with synthetic certif
 An explicit refresh is administrator work. Public lookups never call providers. Preview eligible work without network requests or writes:
 
 ```bash
-sudo docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml exec -T web python manage.py refresh_containers --active --dry-run
+docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml exec -T web python manage.py refresh_containers --active --dry-run
 ```
 
 For a deliberately approved bounded run, replace `--dry-run` with `--limit 50 --max-seconds 900`. For one journey use `--container RECORD_ID --max-seconds 60`. The batch skips archived/completed records, shares a data-directory lock and never retries automatically. Failure preserves accepted data; inspect admin attention/last attempt/last success. Exit 0 is completed work, 1 needs attention, 2 is invalid/incomplete selection, and 75 is a busy/unavailable lock/database. Summaries contain counts, not references or credentials.

@@ -4,10 +4,10 @@ A backup belongs to a matching application version, schema, private-file set and
 
 ## Take a production backup
 
-From the Shipping checkout on the VPS:
+From the Shipping checkout on the VPS, as the Jahez company user with its rootless Docker daemon:
 
 ```bash
-sudo python3 scripts/manage_backup.py --confirm-production
+python3 scripts/manage_backup.py --confirm-production
 ```
 
 This pauses only Shipping web, takes and verifies a SQLite/private-file backup, and resumes web after migration/health checks. Redis stays running. If it fails, preserve the maintenance state and inspect the error before resuming. The wrapper is for the current two-service runtime; old worker/Beat installations are refused.
@@ -21,7 +21,7 @@ Keep administrator edits and any installed daily refresh paused for a maintenanc
 Replace `ARCHIVE_ID` with the actual printed ID:
 
 ```bash
-sudo docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml run --rm --no-deps web python scripts/backup.py --verify /data/backups/ARCHIVE_ID
+docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml run --rm --no-deps web python scripts/backup.py --verify /data/backups/ARCHIVE_ID
 ```
 
 The selected image must match the archive's version/schema. Old format-1/0.8.1 archives require the retained old image/source and its verifier. Current code deliberately refuses incompatible archives. Preserve historical migrations and their recovery tests.
@@ -32,8 +32,8 @@ Choose a new, unused restore directory in the Shipping volume. These commands re
 
 ```bash
 TARGET="/data/restore-review-$(date -u +%Y%m%dT%H%M%SZ)"
-sudo docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml run --rm --no-deps web python scripts/restore.py --backup /data/backups/ARCHIVE_ID --target "$TARGET"
-sudo docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml run --rm --no-deps web python scripts/verify_restore.py /data/backups/ARCHIVE_ID "$TARGET"
+docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml run --rm --no-deps web python scripts/restore.py --backup /data/backups/ARCHIVE_ID --target "$TARGET"
+docker compose --env-file .env.prod -p jahez-shipping-prod -f compose.prod.yml run --rm --no-deps web python scripts/verify_restore.py /data/backups/ARCHIVE_ID "$TARGET"
 ```
 
 Run with the matching image. The verifier compares exact restored SQLite bytes and all private-file sizes/hashes before Django opens the restored database, then checks table counts/migrations and bilingual pages with providers disabled. A cold restore must be verified before writers alter it. Retain or remove only that explicit disposable review directory after inspection; it is not the live `/data/private` directory or a backup archive.
